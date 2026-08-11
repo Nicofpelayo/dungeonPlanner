@@ -5,15 +5,24 @@ import { createPatrol } from '../domain/patrols';
 import { addOrUpdateConnection, createId, createRoom, findAvailableRoomPosition, reverseConnection } from '../domain/structure';
 import { loadOrCreateDungeon, saveDungeon } from '../data/dungeonRepository';
 
+const historyLimit = 50;
+
 interface DungeonState {
   dungeon: Dungeon | null;
   isLoading: boolean;
   error: string | null;
+  past: Dungeon[];
+  future: Dungeon[];
+  canUndo: boolean;
+  canRedo: boolean;
   load: () => Promise<void>;
+  undo: () => void;
+  redo: () => void;
   addRoom: (name: string, preferredPosition?: Point) => void;
   renameDungeon: (name: string) => void;
   renameRoom: (roomId: string, name: string) => void;
   moveRoom: (roomId: string, position: Point) => void;
+  moveRooms: (positions: Record<string, Point>) => void;
   removeRoom: (roomId: string) => void;
   addConnection: (sourceNodeId: string, targetNodeId: string, options: ConnectionOptions) => void;
   updateConnection: (edgeId: string, options: ConnectionOptions) => void;
@@ -29,30 +38,61 @@ interface DungeonState {
   addPatrol: () => EnemyPatrol | undefined;
   updatePatrol: (patrol: EnemyPatrol) => void;
   removePatrol: (patrolId: string) => void;
-  replaceDungeon: (dungeon: Dungeon) => void;
+  replaceDungeon: (dungeon: Dungeon) => Promise<void>;
 }
 
 function withTimestamp(dungeon: Dungeon): Dungeon {
   return { ...dungeon, updatedAt: new Date().toISOString() };
 }
 
-function persist(set: (state: Partial<DungeonState>) => void, dungeon: Dungeon): void {
-  set({ dungeon, error: null });
-  void saveDungeon(dungeon).catch(() => set({ error: 'No se pudo guardar el dungeon localmente.' }));
+type StoreSet = (partial: Partial<DungeonState> | ((state: DungeonState) => Partial<DungeonState>)) => void;
+
+function persist(set: StoreSet, dungeon: Dungeon): Promise<void> {
+  set((state) => {
+    const past = state.dungeon ? [...state.past, state.dungeon].slice(-historyLimit) : state.past;
+    return { dungeon, error: null, past, future: [], canUndo: past.length > 0, canRedo: false };
+  });
+  return saveDungeon(dungeon).catch(() => {
+    set({ error: 'No se pudo guardar el dungeon localmente.' });
+  });
 }
 
 export const useDungeonStore = create<DungeonState>((set, get) => ({
   dungeon: null,
   isLoading: true,
   error: null,
+  past: [],
+  future: [],
+  canUndo: false,
+  canRedo: false,
 
   load: async () => {
     set({ isLoading: true, error: null });
     try {
-      set({ dungeon: await loadOrCreateDungeon(), isLoading: false });
+      set({ dungeon: await loadOrCreateDungeon(), isLoading: false, past: [], future: [], canUndo: false, canRedo: false });
     } catch {
       set({ isLoading: false, error: 'No se pudo abrir el almacenamiento local.' });
     }
+  },
+
+  undo: () => {
+    const { dungeon, past, future } = get();
+    const previous = past.at(-1);
+    if (!dungeon || !previous) return;
+    const nextPast = past.slice(0, -1);
+    const nextFuture = [dungeon, ...future].slice(0, historyLimit);
+    set({ dungeon: previous, past: nextPast, future: nextFuture, canUndo: nextPast.length > 0, canRedo: true, error: null });
+    void saveDungeon(previous).catch(() => set({ error: 'No se pudo guardar el dungeon localmente.' }));
+  },
+
+  redo: () => {
+    const { dungeon, past, future } = get();
+    const next = future[0];
+    if (!dungeon || !next) return;
+    const nextPast = [...past, dungeon].slice(-historyLimit);
+    const nextFuture = future.slice(1);
+    set({ dungeon: next, past: nextPast, future: nextFuture, canUndo: true, canRedo: nextFuture.length > 0, error: null });
+    void saveDungeon(next).catch(() => set({ error: 'No se pudo guardar el dungeon localmente.' }));
   },
 
   addRoom: (name, preferredPosition) => {
@@ -103,6 +143,22 @@ export const useDungeonStore = create<DungeonState>((set, get) => ({
         structure: {
           ...dungeon.layers.structure,
           nodes: dungeon.layers.structure.nodes.map((node) => node.id === roomId ? { ...node, position } : node),
+        },
+      },
+    });
+    persist(set, next);
+  },
+
+  moveRooms: (positions) => {
+    const dungeon = get().dungeon;
+    if (!dungeon) return;
+    const next = withTimestamp({
+      ...dungeon,
+      layers: {
+        ...dungeon.layers,
+        structure: {
+          ...dungeon.layers.structure,
+          nodes: dungeon.layers.structure.nodes.map((node) => positions[node.id] ? { ...node, position: positions[node.id] } : node),
         },
       },
     });
@@ -287,5 +343,5 @@ export const useDungeonStore = create<DungeonState>((set, get) => ({
     persist(set, withTimestamp({ ...dungeon, layers: { ...dungeon.layers, enemies: { patrols: dungeon.layers.enemies.patrols.map((item) => item.id === patrol.id ? patrol : item) } } }));
   },
   removePatrol: (patrolId) => { const dungeon = get().dungeon; if (dungeon) persist(set, withTimestamp({ ...dungeon, layers: { ...dungeon.layers, enemies: { patrols: dungeon.layers.enemies.patrols.filter((item) => item.id !== patrolId) } } })); },
-  replaceDungeon: (dungeon) => persist(set, dungeon),
+  replaceDungeon: (dungeon) => persist(set, withTimestamp(dungeon)),
 }));

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
-import { Archive, CirclePlus, DoorOpen, GitBranch, KeyRound, Layers, List, LockKeyhole, Plus, Skull, Swords, X } from 'lucide-react';
+import { Archive, CirclePlus, DoorOpen, GitBranch, KeyRound, Layers, List, LockKeyhole, Maximize2, Moon, Plus, Redo2, Skull, Sun, Swords, Undo2, X } from 'lucide-react';
 import {
   Background,
   getSmoothStepPath,
@@ -48,9 +48,8 @@ function RoomFlowNode({ data }: NodeProps<FlowNode>) {
       <Handle type="source" position={Position.Right} id="right" />
       <Handle type="source" position={Position.Bottom} id="bottom" />
       <Handle type="source" position={Position.Left} id="left" />
-      {data.label}
-      {data.featureIcons.length > 0 && <span className="feature-badges" aria-label="Elementos en la sala">{data.featureIcons.map((icon, index) => <FeatureMarker key={`${icon}-${index}`} kind={icon} />)}</span>}
-      {data.patrolColor && <Swords className="enemy-start-icon" style={{ backgroundColor: data.patrolColor }} aria-label="Inicio de patrulla enemiga" />}
+      <span className="room-node-name">{data.label}</span>
+      {(data.featureIcons.length > 0 || data.patrolColor) && <span className="feature-badges" aria-label="Elementos en la sala">{data.featureIcons.map((icon, index) => <FeatureMarker key={`${icon}-${index}`} kind={icon} />)}{data.patrolColor && <Swords className="enemy-start-icon" style={{ backgroundColor: data.patrolColor }} aria-label="Inicio de patrulla enemiga" />}</span>}
     </div>
   );
 }
@@ -64,6 +63,14 @@ function featureIconKind(feature: DungeonFeature): FeatureIconKind {
 }
 const featureIconLabels: Record<FeatureIconKind, TranslationKey> = {
   trap: 'traps', key: 'keysLayer', door: 'doors', treasure: 'treasuresLayer', 'locked-treasure': 'lockedTreasures',
+};
+
+const connectionKindLabels: Record<ConnectionKind, Record<Language, string>> = {
+  passage: { es: 'Pasadizo', en: 'Passage' },
+  doorway: { es: 'Acceso', en: 'Doorway' },
+  stairs: { es: 'Escalera', en: 'Stairs' },
+  teleport: { es: 'Teletransporte', en: 'Teleport' },
+  secret: { es: 'Pasaje secreto', en: 'Secret passage' },
 };
 
 function FeatureMarker({ kind }: { kind: FeatureIconKind }) {
@@ -202,6 +209,7 @@ export default function App() {
   const renameDungeon = useDungeonStore((state) => state.renameDungeon);
   const renameRoom = useDungeonStore((state) => state.renameRoom);
   const moveRoom = useDungeonStore((state) => state.moveRoom);
+  const moveRooms = useDungeonStore((state) => state.moveRooms);
   const removeRoom = useDungeonStore((state) => state.removeRoom);
   const addConnection = useDungeonStore((state) => state.addConnection);
   const updateConnection = useDungeonStore((state) => state.updateConnection);
@@ -218,6 +226,10 @@ export default function App() {
   const updatePatrol = useDungeonStore((state) => state.updatePatrol);
   const removePatrol = useDungeonStore((state) => state.removePatrol);
   const replaceDungeon = useDungeonStore((state) => state.replaceDungeon);
+  const undo = useDungeonStore((state) => state.undo);
+  const redo = useDungeonStore((state) => state.redo);
+  const canUndo = useDungeonStore((state) => state.canUndo);
+  const canRedo = useDungeonStore((state) => state.canRedo);
   const [newRoomName, setNewRoomName] = useState('');
   const [newGroupName, setNewGroupName] = useState('');
   const [connectionOptions, setConnectionOptions] = useState<ConnectionOptions>(defaultConnectionOptions);
@@ -232,6 +244,7 @@ export default function App() {
   const [mode, setMode] = useState<'edit' | 'visual'>('edit');
   const [visualWindowRoomIds, setVisualWindowRoomIds] = useState<string[]>([]);
   const [visualWindowFeatureIds, setVisualWindowFeatureIds] = useState<string[]>([]);
+  const [expandedImageUrl, setExpandedImageUrl] = useState<string | null>(null);
   const [layoutPositions, setLayoutPositions] = useState<Record<string, Point>>({});
   const [creationTool, setCreationTool] = useState<CreationTool>(null);
   const [connectionStartRoomId, setConnectionStartRoomId] = useState<string | null>(null);
@@ -246,21 +259,44 @@ export default function App() {
   const [listTool, setListTool] = useState<CreationTool>(null);
   const [language, setLanguage] = useState<Language>(() => localStorage.getItem('dungeon-planner-language') === 'en' ? 'en' : 'es');
   const [theme, setTheme] = useState<'dark' | 'light'>(() => localStorage.getItem('dungeon-planner-theme') === 'light' ? 'light' : 'dark');
+  const [showDocs, setShowDocs] = useState(false);
+  const [showJsonDocs, setShowJsonDocs] = useState(false);
   const importInput = useRef<HTMLInputElement>(null);
   const t = useCallback((key: TranslationKey, values?: Record<string, string | number>) => translate(language, key, values), [language]);
 
   useEffect(() => { void load(); }, [load]);
   useEffect(() => {
-    const cancel = (event: KeyboardEvent) => { if (event.key === 'Escape') { setToolbarMenuTool(null); setListTool(null); setCreationDialogTool(null); setCreationTool(null); setConnectionStartRoomId(null); } };
+    const cancel = (event: KeyboardEvent) => { if (event.key === 'Escape') { setToolbarMenuTool(null); setListTool(null); setCreationDialogTool(null); setCreationTool(null); setConnectionStartRoomId(null); setShowJsonDocs(false); setShowDocs(false); setExpandedImageUrl(null); } };
     window.addEventListener('keydown', cancel);
     return () => window.removeEventListener('keydown', cancel);
   }, []);
+  useEffect(() => {
+    const handleHistoryShortcut = (event: KeyboardEvent) => {
+      if (mode === 'visual') return;
+      if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+      const target = event.target;
+      if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement || (target instanceof HTMLElement && target.isContentEditable)) return;
+      if (event.key.toLowerCase() === 'z') {
+        event.preventDefault();
+        if (event.shiftKey) redo(); else undo();
+      } else if (event.key.toLowerCase() === 'y') {
+        event.preventDefault();
+        redo();
+      }
+    };
+    window.addEventListener('keydown', handleHistoryShortcut);
+    return () => window.removeEventListener('keydown', handleHistoryShortcut);
+  }, [mode, redo, undo]);
   const closeToolbarMenu = useCallback(() => {
     if (!toolbarMenuTool || isToolbarMenuClosing) return;
     setToolbarMenuClosing(true);
     window.setTimeout(() => { setToolbarMenuTool(null); setToolbarMenuPosition(null); setToolbarMenuClosing(false); }, 180);
   }, [isToolbarMenuClosing, toolbarMenuTool]);
   const openToolbarMenu = useCallback((tool: CreationTool, event: MouseEvent<HTMLButtonElement>) => {
+    if (toolbarMenuTool === tool && !isToolbarMenuClosing) {
+      closeToolbarMenu();
+      return;
+    }
     const bounds = event.currentTarget.getBoundingClientRect();
     const position = { left: bounds.left + bounds.width / 2, bottom: window.innerHeight - bounds.top + 8 };
     if (toolbarMenuTool && !isToolbarMenuClosing) {
@@ -269,7 +305,7 @@ export default function App() {
       return;
     }
     setToolbarMenuPosition(position); setToolbarMenuTool(tool); setToolbarMenuClosing(false);
-  }, [isToolbarMenuClosing, toolbarMenuTool]);
+  }, [closeToolbarMenu, isToolbarMenuClosing, toolbarMenuTool]);
   useEffect(() => {
     const closeOnOutsideClick = (event: PointerEvent) => {
       const target = event.target;
@@ -319,12 +355,12 @@ export default function App() {
       target: edge.targetNodeId,
       sourceHandle: handles?.sourceHandle,
       targetHandle: handles?.targetHandle,
-      label: `${edge.kind}${edge.direction === 'two-way' ? '  ↔' : '  →'} ${dungeon.layers.features.items.filter((feature) => feature.placement.kind === 'edge' && feature.placement.edgeId === edge.id && visibleFeatureIcons[featureIconKind(feature)]).map(edgeFeatureGlyph).join(' ')}`,
+      label: `${connectionKindLabels[edge.kind]?.[language] ?? edge.kind ?? ''}${edge.direction === 'two-way' ? '  ↔' : '  →'} ${dungeon.layers.features.items.filter((feature) => feature.placement.kind === 'edge' && feature.placement.edgeId === edge.id && visibleFeatureIcons[featureIconKind(feature)]).map(edgeFeatureGlyph).join(' ')}`,
       markerEnd: edge.direction === 'one-way' ? { type: MarkerType.ArrowClosed } : undefined,
       animated: edge.direction === 'one-way',
       className: !isFilteringGroups ? undefined : isHighlighted ? 'group-highlighted' : 'group-dimmed',
     };
-  }).concat(showPatrols ? dungeon.layers.enemies.patrols.filter((patrol) => patrol.visible !== false).flatMap((patrol) => patrol.route.slice(1).map((target, index) => { const source = patrol.route[index]; const from = dungeon.layers.structure.nodes.find((room) => room.id === source); const to = dungeon.layers.structure.nodes.find((room) => room.id === target); const handles = from && to ? getClosestConnectionHandles(layoutPositions[from.id] ?? from.position, layoutPositions[to.id] ?? to.position) : undefined; return { id: `patrol-${patrol.id}-${index}`, source, target, sourceHandle: handles?.sourceHandle, targetHandle: handles?.targetHandle, markerEnd: undefined, className: 'patrol-route', type: 'patrol-route', animated: false, label: index === 0 ? `⚔ ${patrol.name}` : '', data: { color: patrol.color, name: patrol.name } }; })) : []) ?? [], [dungeon, highlightedNodeIds, isFilteringGroups, layoutPositions, showPatrols, visibleFeatureIcons]);
+  }).concat(showPatrols ? dungeon.layers.enemies.patrols.filter((patrol) => patrol.visible !== false).flatMap((patrol) => patrol.route.slice(1).map((target, index) => { const source = patrol.route[index]; const from = dungeon.layers.structure.nodes.find((room) => room.id === source); const to = dungeon.layers.structure.nodes.find((room) => room.id === target); const handles = from && to ? getClosestConnectionHandles(layoutPositions[from.id] ?? from.position, layoutPositions[to.id] ?? to.position) : undefined; return { id: `patrol-${patrol.id}-${index}`, source, target, sourceHandle: handles?.sourceHandle, targetHandle: handles?.targetHandle, markerEnd: undefined, className: 'patrol-route', type: 'patrol-route', animated: false, label: index === 0 ? `⚔ ${patrol.name}` : '', data: { color: patrol.color, name: patrol.name } }; })) : []) ?? [], [dungeon, highlightedNodeIds, isFilteringGroups, language, layoutPositions, showPatrols, visibleFeatureIcons]);
 
   const selectedRoom = selection?.type === 'room'
     ? dungeon?.layers.structure.nodes.find((room) => room.id === selection.id)
@@ -383,7 +419,7 @@ export default function App() {
   const importDungeon = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (!file) return;
-    try { replaceDungeon(parseDungeonImport(JSON.parse(await file.text()))); setLayoutPositions({}); setSelection(null); setEditingRoutePatrolId(null); }
+    try { await replaceDungeon(parseDungeonImport(JSON.parse(await file.text()))); setLayoutPositions({}); setSelection(null); setEditingRoutePatrolId(null); }
     catch (error) { window.alert(error instanceof Error ? error.message : 'No se pudo importar el archivo.'); }
     finally { event.target.value = ''; }
   };
@@ -425,7 +461,11 @@ export default function App() {
     setCreationTool(null); setConnectionStartRoomId(null);
     setMode((current) => current === 'edit' ? 'visual' : 'edit');
   };
-  const optimizeLayout = () => setLayoutPositions(optimizeRoomLayout(dungeon.layers.structure.nodes, dungeon.layers.structure.edges));
+  const optimizeLayout = () => {
+    const positions = optimizeRoomLayout(dungeon.layers.structure.nodes, dungeon.layers.structure.edges);
+    setLayoutPositions({});
+    moveRooms(positions);
+  };
   const activateTool = (tool: CreationTool) => {
     if (creationTool === tool) { setCreationTool(null); setConnectionStartRoomId(null); return; }
     setCreationData(emptyCreationData()); setCreationDialogTool(tool);
@@ -447,8 +487,10 @@ export default function App() {
           <input className="dungeon-title" aria-label={t('dungeonName')} value={dungeon.name} disabled={visualMode} onChange={(event) => renameDungeon(event.target.value)} />
         </div>
         <p className="save-status">{error ?? t('saved')}</p>
-        <div className="feature-buttons"><label className="language-picker">{t('language')}<select value={language} onChange={(event) => { const next = event.target.value as Language; setLanguage(next); localStorage.setItem('dungeon-planner-language', next); }}><option value="es">{t('spanish')}</option><option value="en">{t('english')}</option></select></label><label className="language-picker">{language === 'es' ? 'Tema' : 'Theme'}<select value={theme} onChange={(event) => { const next = event.target.value as 'dark' | 'light'; setTheme(next); localStorage.setItem('dungeon-planner-theme', next); }}><option value="dark">{language === 'es' ? 'Oscuro' : 'Dark'}</option><option value="light">{language === 'es' ? 'Día' : 'Light'}</option></select></label><button className="secondary-button" type="button" onClick={() => downloadDungeon(dungeon)}>{t('exportJson')}</button><button className="secondary-button" type="button" disabled={visualMode} onClick={() => importInput.current?.click()}>{t('importJson')}</button><button className="secondary-button" type="button" disabled={visualMode} onClick={optimizeLayout}>{t('optimizeLayout')}</button><button type="button" onClick={toggleMode}>{visualMode ? t('editMode') : t('visualMode')}</button><input ref={importInput} className="sr-only" type="file" accept="application/json,.json" onChange={importDungeon} /></div>
+        <div className="feature-buttons"><label className="language-picker">{t('language')}<select value={language} onChange={(event) => { const next = event.target.value as Language; setLanguage(next); localStorage.setItem('dungeon-planner-language', next); }}><option value="es">ES</option><option value="en">EN</option></select></label><button className="theme-switch" type="button" role="switch" aria-checked={theme === 'light'} aria-label={language === 'es' ? 'Cambiar tema' : 'Change theme'} title={language === 'es' ? (theme === 'dark' ? 'Cambiar a modo día' : 'Cambiar a modo oscuro') : (theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode')} onClick={() => { const next = theme === 'dark' ? 'light' : 'dark'; setTheme(next); localStorage.setItem('dungeon-planner-theme', next); }}><Moon aria-hidden="true" /><span className="theme-switch-thumb" /><Sun aria-hidden="true" /></button><button className="secondary-button icon-button" type="button" disabled={visualMode || !canUndo} onClick={undo} title={language === 'es' ? 'Deshacer (Ctrl/Cmd + Z)' : 'Undo (Ctrl/Cmd + Z)'} aria-label={language === 'es' ? 'Deshacer' : 'Undo'}><Undo2 /></button><button className="secondary-button icon-button" type="button" disabled={visualMode || !canRedo} onClick={redo} title={language === 'es' ? 'Rehacer (Ctrl/Cmd + Shift + Z)' : 'Redo (Ctrl/Cmd + Shift + Z)'} aria-label={language === 'es' ? 'Rehacer' : 'Redo'}><Redo2 /></button><button className="secondary-button" type="button" onClick={() => setShowDocs(true)}>{language === 'es' ? 'Docs' : 'Docs'}</button><button className="secondary-button" type="button" onClick={() => downloadDungeon(dungeon)}>{t('exportJson')}</button><button className="secondary-button" type="button" disabled={visualMode} onClick={() => importInput.current?.click()}>{t('importJson')}</button><button className="secondary-button" type="button" disabled={visualMode} onClick={optimizeLayout}>{t('optimizeLayout')}</button><button type="button" onClick={toggleMode}>{visualMode ? t('editMode') : t('visualMode')}</button><input ref={importInput} className="sr-only" type="file" accept="application/json,.json" onChange={importDungeon} /></div>
       </header>
+      {showDocs && <DocumentationDialog language={language} onClose={() => { setShowDocs(false); setShowJsonDocs(false); }} onShowJson={() => setShowJsonDocs(true)} />}
+      {showJsonDocs && <JsonModelDialog language={language} onClose={() => setShowJsonDocs(false)} />}
 
       <aside className="sidebar tools-panel" aria-label="Herramientas del dungeon">
         <fieldset className="mode-controls">
@@ -499,7 +541,7 @@ export default function App() {
             <legend>{t('patrols')}</legend>
             {dungeon.layers.enemies.patrols.length === 0 ? <p className="hint">{t('noElements')}</p> : <><label className="check-label"><input type="checkbox" checked={dungeon.layers.enemies.patrols.every((patrol) => patrol.visible !== false)} onChange={(event) => dungeon.layers.enemies.patrols.forEach((patrol) => updatePatrol({ ...patrol, visible: event.target.checked }))} />{language === 'es' ? 'Todas' : 'All'}</label>{dungeon.layers.enemies.patrols.map((patrol) => <label key={patrol.id} className="check-label"><input type="checkbox" checked={patrol.visible !== false} onChange={(event) => updatePatrol({ ...patrol, visible: event.target.checked })} /><span className="patrol-color-dot" style={{ backgroundColor: patrol.color }} />{patrol.name}</label>)}</>}
           </fieldset>
-          {lockLabels.length > 0 && <fieldset className="group-highlight-selector"><legend>{language === 'es' ? 'Labels de llave' : 'Key labels'}</legend>{lockLabels.map((label) => <label key={label} className="check-label"><input type="checkbox" checked={highlightedLockLabels.has(label)} onChange={() => toggleHighlightedLockLabel(label)} /><KeyRound />{label}</label>)}{highlightedLockLabels.size > 0 && <button className="secondary-button" type="button" onClick={() => setHighlightedLockLabels(new Set())}>{t('clearHighlight')}</button>}</fieldset>}
+          {lockLabels.length > 0 && <fieldset className="group-highlight-selector"><legend>{language === 'es' ? 'Llaves' : 'Keys'}</legend>{lockLabels.map((label) => <label key={label} className="check-label"><input type="checkbox" checked={highlightedLockLabels.has(label)} onChange={() => toggleHighlightedLockLabel(label)} /><KeyRound />{label}</label>)}{highlightedLockLabels.size > 0 && <button className="secondary-button" type="button" onClick={() => setHighlightedLockLabels(new Set())}>{t('clearHighlight')}</button>}</fieldset>}
         </section>
         </fieldset>
         {visualMode && <p className="hint visual-mode-hint">{t('visualHint')}</p>}
@@ -521,11 +563,12 @@ export default function App() {
         />
         {visualMode && <div className="visual-windows" aria-live="polite">{visualWindowRoomIds.map((roomId) => {
           const room = dungeon.layers.structure.nodes.find((item) => item.id === roomId);
-          return room && <VisualRoomWindow key={room.id} room={room} dungeon={dungeon} onOpenRoom={(targetRoomId) => setVisualWindowRoomIds((current) => current.includes(targetRoomId) ? current : [...current, targetRoomId])} onOpenFeature={(featureId) => setVisualWindowFeatureIds((current) => current.includes(featureId) ? current : [...current, featureId])} onClose={() => setVisualWindowRoomIds((current) => current.filter((id) => id !== room.id))} />;
+          return room && <VisualRoomWindow key={room.id} room={room} dungeon={dungeon} onOpenRoom={(targetRoomId) => setVisualWindowRoomIds((current) => current.includes(targetRoomId) ? current : [...current, targetRoomId])} onOpenFeature={(featureId) => setVisualWindowFeatureIds((current) => current.includes(featureId) ? current : [...current, featureId])} onExpandImage={setExpandedImageUrl} onClose={() => setVisualWindowRoomIds((current) => current.filter((id) => id !== room.id))} />;
         })}{visualWindowFeatureIds.map((featureId) => {
           const feature = dungeon.layers.features.items.find((item) => item.id === featureId);
-          return feature && <VisualFeatureWindow key={feature.id} feature={feature} dungeon={dungeon} onClose={() => setVisualWindowFeatureIds((current) => current.filter((id) => id !== feature.id))} />;
+          return feature && <VisualFeatureWindow key={feature.id} feature={feature} dungeon={dungeon} onExpandImage={setExpandedImageUrl} onClose={() => setVisualWindowFeatureIds((current) => current.filter((id) => id !== feature.id))} />;
         })}</div>}
+        {expandedImageUrl && <ExpandedImageDialog imageUrl={expandedImageUrl} onClose={() => setExpandedImageUrl(null)} />}
       </section>
 
       <aside className="sidebar inspector-panel" aria-label="Inspector">
@@ -667,7 +710,7 @@ function PatrolEditor({ patrol, onUpdate, onRemove, onEditRoute, onCancelRoute, 
   return <section><h2>{t('patrol')}</h2><label>{t('name')}<input value={patrol.name} onChange={(event) => onUpdate({ ...patrol, name: event.target.value })} /></label><label>{t('color')}<input type="color" value={patrol.color} onChange={(event) => onUpdate({ ...patrol, color: event.target.value })} /></label><label className="check-label"><input type="checkbox" checked={patrol.visible !== false} onChange={(event) => onUpdate({ ...patrol, visible: event.target.checked })} />{t('showThisPatrol')}</label><section className="patrol-composition"><h3>{t('composition')}</h3>{patrol.composition.length === 0 && <p className="hint">{t('noEnemies')}</p>}{patrol.composition.map((entry) => <div className="composition-entry" key={entry.id}><label>{t('enemyName')}<input value={entry.enemyName} onChange={(event) => onUpdate({ ...patrol, composition: patrol.composition.map((item) => item.id === entry.id ? { ...item, enemyName: event.target.value } : item) })} /></label><label>{t('quantity')}<input type="number" min="1" value={entry.quantity} onChange={(event) => onUpdate({ ...patrol, composition: patrol.composition.map((item) => item.id === entry.id ? { ...item, quantity: Math.max(1, Number(event.target.value) || 1) } : item) })} /></label><button className="secondary-button composition-remove" type="button" onClick={() => onUpdate({ ...patrol, composition: patrol.composition.filter((item) => item.id !== entry.id) })}>{t('remove')}</button></div>)}<button className="secondary-button" type="button" onClick={() => onUpdate({ ...patrol, composition: [...patrol.composition, { id: createId(), enemyName: '', quantity: 1 }] })}>{t('addEnemy')}</button></section><div className="feature-buttons"><button className="secondary-button" type="button" onClick={onEditRoute}>{patrol.route.length ? t('redefineRoute') : t('defineRoute')}</button>{editing && <button className="secondary-button" type="button" onClick={onCancelRoute}>{t('cancelDefinition')}</button>}{editing && current === start && patrol.route.length > 0 && <button type="button" onClick={onCloseRoute}>{t('closeCircuit')}</button>}</div><p className="hint"><strong>{t('route')}</strong> {visible ? patrol.route.map((id) => rooms.find((room) => room.id === id)?.name ?? t('deletedRoom')).join(' → ') || t('chooseStart') : t('patrolLayerHidden')}</p><button className="danger" type="button" onClick={onRemove}>{t('deletePatrol')}</button></section>;
 }
 
-function VisualRoomWindow({ room, dungeon, onOpenRoom, onOpenFeature, onClose }: { room: RoomNode; dungeon: Dungeon; onOpenRoom: (roomId: string) => void; onOpenFeature: (featureId: string) => void; onClose: () => void }) {
+function VisualRoomWindow({ room, dungeon, onOpenRoom, onOpenFeature, onExpandImage, onClose }: { room: RoomNode; dungeon: Dungeon; onOpenRoom: (roomId: string) => void; onOpenFeature: (featureId: string) => void; onExpandImage: (imageUrl: string) => void; onClose: () => void }) {
   const { t } = useTranslation();
   const description = dungeon.layers.descriptions.entries.find((entry) => entry.target.kind === 'node' && entry.target.nodeId === room.id);
   const nodeFeatures = dungeon.layers.features.items.filter((feature) => feature.placement.kind === 'node' && feature.placement.nodeId === room.id);
@@ -682,7 +725,7 @@ function VisualRoomWindow({ room, dungeon, onOpenRoom, onOpenFeature, onClose }:
 
   return <article className="visual-room-window">
     <header><div><p className="eyebrow">{t('room')}</p><h2>{room.name}</h2></div><button type="button" className="window-close" onClick={onClose} aria-label={t('closeRoom', { name: room.name })}><X /></button></header>
-    {description?.imageUrl && <img className="visual-room-image" src={description.imageUrl} alt={`Imagen de ${room.name}`} />}
+    {description?.imageUrl && <ExpandableImage imageUrl={description.imageUrl} alt={`Imagen de ${room.name}`} onExpand={onExpandImage} />}
     {description?.markdown ? <section><h3>{t('description')}</h3><div className="markdown-content">{description.markdown}</div></section> : <p className="hint">{t('noDescription')}</p>}
     <VisualFeatureSection title={t('trapsInRoom')} features={grouped.traps} onOpenFeature={onOpenFeature} />
     <VisualFeatureSection title={t('treasures')} features={grouped.treasures} onOpenFeature={onOpenFeature} />
@@ -714,14 +757,14 @@ function VisualFeatureDetails({ feature }: { feature: DungeonFeature }) {
   return <small className="feature-detail">{description}</small>;
 }
 
-function VisualFeatureWindow({ feature, dungeon, onClose }: { feature: DungeonFeature; dungeon: Dungeon; onClose: () => void }) {
+function VisualFeatureWindow({ feature, dungeon, onExpandImage, onClose }: { feature: DungeonFeature; dungeon: Dungeon; onExpandImage: (imageUrl: string) => void; onClose: () => void }) {
   const { t } = useTranslation();
   const description = dungeon.layers.descriptions.entries.find((entry) => entry.target.kind === 'feature' && entry.target.featureId === feature.id);
   const label = feature.kind === 'trap' ? t('trap') : feature.kind === 'key' ? t('key') : feature.kind === 'door' ? t('door') : t('treasure');
   const value = (item: number | null) => item === null ? t('notAvailable') : String(item);
   return <article className="visual-room-window visual-feature-window">
     <header><div><p className="eyebrow">{label}</p><h2>{feature.name}</h2></div><button type="button" className="window-close" onClick={onClose} aria-label={t('closeObject', { name: feature.name })}><X /></button></header>
-    {description?.imageUrl && <img className="visual-room-image" src={description.imageUrl} alt={`${label}: ${feature.name}`} />}
+    {description?.imageUrl && <ExpandableImage imageUrl={description.imageUrl} alt={`${label}: ${feature.name}`} onExpand={onExpandImage} />}
     {description?.markdown && <section><h3>{t('description')}</h3><div className="markdown-content">{description.markdown}</div></section>}
     <section><h3>{t('details')}</h3><dl className="feature-data">
       {feature.kind === 'trap' && <><dt>{t('trapType')}</dt><dd>{feature.trapType === 'magical' ? t('magical') : t('physical')}</dd><dt>{t('trigger')}</dt><dd>{feature.trigger || t('undefined')}</dd><dt>{t('effect')}</dt><dd>{feature.effect || t('undefined')}</dd><dt>{t('disarmDc')}</dt><dd>{value(feature.disarmDc)}</dd><dt>{t('detectionDc')}</dt><dd>{value(feature.detectionDc)}</dd></>}
@@ -732,11 +775,66 @@ function VisualFeatureWindow({ feature, dungeon, onClose }: { feature: DungeonFe
   </article>;
 }
 
+function ExpandableImage({ imageUrl, alt, onExpand }: { imageUrl: string; alt: string; onExpand: (imageUrl: string) => void }) {
+  const { t } = useTranslation();
+  return <div className="visual-image-wrapper"><img className="visual-room-image" src={imageUrl} alt={alt} /><button className="image-expand-button" type="button" onClick={() => onExpand(imageUrl)} aria-label={t('details')} title={t('details')}><Maximize2 /></button></div>;
+}
+
+function ExpandedImageDialog({ imageUrl, onClose }: { imageUrl: string; onClose: () => void }) {
+  const { language } = useTranslation();
+  return <div className="expanded-image-backdrop" role="presentation" onMouseDown={onClose}><section className="expanded-image-dialog" role="dialog" aria-modal="true" aria-label={language === 'es' ? 'Imagen ampliada' : 'Expanded image'} onMouseDown={(event) => event.stopPropagation()}><button className="window-close" type="button" onClick={onClose} aria-label={language === 'es' ? 'Cerrar imagen' : 'Close image'}><X /></button><img src={imageUrl} alt="" /></section></div>;
+}
+
 function DescriptionEditor({ description, onSave }: { description?: ObjectDescription; onSave: (markdown: string, imageUrl: string) => void }) {
   const { t } = useTranslation();
   const [markdown, setMarkdown] = useState(description?.markdown ?? '');
   const [imageUrl, setImageUrl] = useState(description?.imageUrl ?? '');
   return <section className="feature-controls"><h3>{t('description')}</h3><label>{t('markdown')}<textarea value={markdown} onChange={(event) => setMarkdown(event.target.value)} /></label><label>{t('imageUrl')}<input type="url" value={imageUrl} onChange={(event) => setImageUrl(event.target.value)} placeholder="https://…" /></label><button type="button" onClick={() => onSave(markdown, imageUrl)}>{t('saveDescription')}</button></section>;
+}
+
+function DocumentationDialog({ language, onClose, onShowJson }: { language: Language; onClose: () => void; onShowJson: () => void }) {
+  const spanish = language === 'es';
+  return <div className="creation-modal-backdrop" role="presentation" onMouseDown={onClose}><section className="creation-modal docs-modal" role="dialog" aria-modal="true" aria-labelledby="docs-title" onMouseDown={(event) => event.stopPropagation()}><button className="window-close" type="button" aria-label={spanish ? 'Cerrar documentación' : 'Close documentation'} onClick={onClose}><X /></button><h2 id="docs-title">{spanish ? 'Documentación de uso' : 'Usage documentation'}</h2><section><h3>{spanish ? 'Crear un dungeon' : 'Create a dungeon'}</h3><p>{spanish ? 'Usá la barra inferior para crear salas, conexiones, elementos, patrullas y grupos. Al elegir una herramienta completás primero sus datos y luego indicás su ubicación en el canvas.' : 'Use the bottom toolbar to create rooms, connections, features, patrols and groups. Choose a tool, fill in its data, then place it on the canvas.'}</p></section><section><h3>{spanish ? 'Editar y consultar' : 'Edit and inspect'}</h3><p>{spanish ? 'Seleccioná una sala, conexión o elemento para editarlo. El modo visual bloquea la edición y permite abrir varias fichas de salas para consultar su contenido y conexiones.' : 'Select a room, connection or feature to edit it. Visual mode locks editing and lets you open multiple room cards to inspect their contents and connections.'}</p></section><section><h3>{spanish ? 'Guardar y compartir' : 'Save and share'}</h3><p>{spanish ? 'El guardado es automático en este navegador. Exportá un JSON para guardar una copia o importá uno compatible. Los datos no se comparten entre navegadores.' : 'Saving is automatic in this browser. Export JSON for a backup or import a compatible file. Data is not shared between browsers.'}</p></section><button type="button" onClick={onShowJson}>{spanish ? 'Ver modelo JSON' : 'View JSON model'}</button></section></div>;
+}
+
+const jsonModelExample = `{
+  "schemaVersion": 1,
+  "id": "crypt-of-ash",
+  "name": "Crypt of Ash",
+  "createdAt": "2026-08-10T00:00:00.000Z",
+  "updatedAt": "2026-08-10T00:00:00.000Z",
+  "layers": {
+    "structure": {
+      "nodes": [
+        { "id": "entry", "name": "Entry", "position": { "x": 120, "y": 180 }, "groupIds": ["level-1"] },
+        { "id": "crypt", "name": "Central crypt", "position": { "x": 420, "y": 180 }, "groupIds": ["level-1"] }
+      ],
+      "edges": [{ "id": "entry-crypt", "sourceNodeId": "entry", "targetNodeId": "crypt", "direction": "two-way", "kind": "passage", "name": "Ash corridor" }],
+      "groups": [{ "id": "level-1", "name": "Level 1", "color": "#7c3aed" }]
+    },
+    "features": {
+      "items": [
+        { "id": "dart-trap", "kind": "trap", "name": "Poison darts", "placement": { "kind": "edge", "edgeId": "entry-crypt" }, "trapType": "physical", "trigger": "Opening the door", "effect": "Poisoned darts", "disarmDc": 14, "detectionDc": 13 },
+        { "id": "crypt-key", "kind": "key", "name": "Bronze key", "placement": { "kind": "node", "nodeId": "entry" }, "lockLabel": "crypt-lock" },
+        { "id": "crypt-door", "kind": "door", "name": "Bronze door", "placement": { "kind": "edge", "edgeId": "entry-crypt" }, "lockLabel": "crypt-lock", "lockpickDc": 15, "hitPoints": 27, "armorClass": 15 },
+        { "id": "reliquary", "kind": "treasure", "name": "Ash reliquary", "placement": { "kind": "node", "nodeId": "crypt" }, "lockLabel": null, "lockpickDc": null, "hitPoints": null, "armorClass": null, "treasure": "120 gp and a moonstone" }
+      ]
+    },
+    "descriptions": {
+      "entries": [
+        { "id": "entry-description", "target": { "kind": "node", "nodeId": "entry" }, "markdown": "## Entry\\nA damp staircase descends into darkness.", "imageUrl": "https://example.com/entry.jpg" },
+        { "id": "trap-description", "target": { "kind": "feature", "featureId": "dart-trap" }, "markdown": "Needles fire when the door is opened." }
+      ]
+    },
+    "enemies": {
+      "patrols": [{ "id": "skeletal-guard", "name": "Skeletal guard", "color": "#dc2626", "visible": true, "composition": [{ "id": "skeletons", "enemyName": "Skeleton", "quantity": 2 }], "route": ["entry", "crypt", "entry"], "speedPattern": [1, 2] }]
+    }
+  }
+}`;
+
+function JsonModelDialog({ language, onClose }: { language: Language; onClose: () => void }) {
+  const spanish = language === 'es';
+  return <div className="creation-modal-backdrop" role="presentation" onMouseDown={onClose}><section className="creation-modal docs-modal json-model-modal" role="dialog" aria-modal="true" aria-labelledby="json-model-title" onMouseDown={(event) => event.stopPropagation()}><button className="window-close" type="button" aria-label={spanish ? 'Cerrar modelo JSON' : 'Close JSON model'} onClick={onClose}><X /></button><h2 id="json-model-title">{spanish ? 'Modelo JSON para agentes' : 'JSON model for agents'}</h2><p>{spanish ? 'Ejemplo completo e importable. Los IDs pueden ser textos arbitrarios, pero toda referencia debe apuntar a un ID existente. Las posiciones son opcionales: si faltan, se generan automáticamente.' : 'Complete importable example. IDs can be arbitrary strings, but every reference must point to an existing ID. Positions are optional and are generated automatically when omitted.'}</p><pre className="json-model"><code>{jsonModelExample}</code></pre></section></div>;
 }
 
 function FeatureControls({ kinds, onAdd, features, onUpdate, onRemove, onDescriptionSave, descriptions }: { kinds: FeatureKind[]; onAdd: (kind: FeatureKind) => void; features: DungeonFeature[]; onUpdate: (feature: DungeonFeature) => void; onRemove: (featureId: string) => void; onDescriptionSave: (featureId: string, markdown: string, imageUrl: string) => void; descriptions: ObjectDescription[] }) {

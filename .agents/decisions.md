@@ -43,13 +43,29 @@ validar rutas de patrulla correctamente.
 del editor. Se permiten conexiones paralelas, por lo que una arista siempre se
 identifica por su propio ID y no solo por sus extremos.
 
-## 2026-08-10 — Optimización de layout temporal
+## 2026-08-10 — Optimización de layout persistente
 
-**Decisión:** la optimización automática de posiciones es estado transitorio del
-canvas; no escribe las posiciones de las salas del dungeon.
+**Decisión:** la optimización automática actualiza las posiciones de las salas del
+dungeon y se guarda localmente.
 
-**Motivo:** permite mejorar la legibilidad como vista de consulta sin alterar el
-trabajo de organización manual ni el JSON exportado.
+**Motivo:** permite conservar una distribución legible después de recargar y
+compartirla al exportar el JSON.
+
+**Consecuencia:** ejecutar la optimización reemplaza las posiciones manuales de las
+salas; la acción se guarda en IndexedDB y se incluye en la exportación.
+
+## 2026-08-10 — Historial de edición por sesión
+
+**Decisión:** el editor conserva hasta 50 estados anteriores y permite deshacer y
+rehacer acciones significativas durante la sesión actual. El historial no se
+persiste entre recargas.
+
+**Motivo:** ofrece recuperación de errores frecuente sin aumentar el almacenamiento
+local ni serializar estados transitorios del editor.
+
+**Consecuencia:** crear, editar, eliminar, importar, mover una sala y optimizar el
+layout generan entradas reversibles; pan, zoom, selección, filtros y visibilidad no.
+Deshacer y rehacer guardan el estado resultante en IndexedDB.
 
 ## 2026-08-08 — Nodo de sala mínimo y trampa descriptiva
 

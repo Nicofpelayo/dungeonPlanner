@@ -19,11 +19,11 @@ el canvas sigue siendo la zona principal.
 - Arrastrar una sala solo modifica su posición.
 - Al crear una sala, aparece en el centro visible del canvas o en una posición libre
   próxima si ese lugar ya está ocupado.
-- El botón **Optimizar layout** calcula una disposición temporal para favorecer la
+- El botón **Optimizar layout** calcula y guarda una nueva disposición para favorecer la
   cercanía de salas conectadas y repartir sus conexiones entre los lados del nodo.
   Considera el tamaño visual de los bloques y un margen de separación para evitar
-  superposiciones. No modifica las posiciones guardadas, exportadas ni importadas
-  del dungeon.
+  superposiciones. Modifica las posiciones guardadas, exportadas e importadas del
+  dungeon.
 - Cada sala ofrece un único puerto neutro en cada uno de sus cuatro lados. Cualquier
   puerto puede iniciar o recibir una conexión; su dirección se muestra de forma
   inequívoca cuando corresponde y se puede invertir desde el inspector. La arista
