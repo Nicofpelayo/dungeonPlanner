@@ -25,6 +25,23 @@ npm run build
 Los dungeons se guardan localmente en IndexedDB. La barra superior permite
 exportarlos a JSON e importar un JSON compatible.
 
+## Despliegue público
+
+El repositorio está preparado para desplegarse en Vercel. En Vercel, elegir
+**Add New → Project**, importar el repositorio de GitHub y conservar:
+
+- Framework preset: `Vite`
+- Build command: `npm run build`
+- Output directory: `dist`
+
+Al hacer clic en **Deploy**, Vercel publicará una URL HTTPS. Los `push` a `main`
+actualizarán automáticamente el sitio. `vercel.json` añade una política de contenido
+y cabeceras que impiden iframes, tipos MIME ambiguos y permisos no necesarios. Las
+imágenes de las descripciones deben usar HTTPS.
+
+La aplicación no tiene backend: los dungeons siguen siendo privados de cada
+navegador en IndexedDB y no se comparten al publicar la web.
+
 ## Capacidades actuales
 
 - Salas movibles, grupos y conexiones de uno o dos sentidos.

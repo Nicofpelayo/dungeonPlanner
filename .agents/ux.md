@@ -3,6 +3,9 @@
 ## Estructura de pantalla
 
 - Barra superior: nombre del dungeon, guardado, importar/exportar y deshacer/rehacer.
+- Barra inferior fija: herramientas con iconos para crear salas, conexiones,
+  obstáculos, patrullas y grupos. Al activar una herramienta, el canvas guía la
+  colocación y `Escape` la cancela.
 - Panel izquierdo: herramientas de creación y filtros de capas/grupos.
 - Centro: canvas infinito con pan, zoom, selección múltiple y ajuste opcional a grilla.
 - Panel derecho: inspector contextual de la sala, conexión, obstáculo o grupo de
@@ -16,6 +19,11 @@ el canvas sigue siendo la zona principal.
 - Arrastrar una sala solo modifica su posición.
 - Al crear una sala, aparece en el centro visible del canvas o en una posición libre
   próxima si ese lugar ya está ocupado.
+- El botón **Optimizar layout** calcula una disposición temporal para favorecer la
+  cercanía de salas conectadas y repartir sus conexiones entre los lados del nodo.
+  Considera el tamaño visual de los bloques y un margen de separación para evitar
+  superposiciones. No modifica las posiciones guardadas, exportadas ni importadas
+  del dungeon.
 - Cada sala ofrece un único puerto neutro en cada uno de sus cuatro lados. Cualquier
   puerto puede iniciar o recibir una conexión; su dirección se muestra de forma
   inequívoca cuando corresponde y se puede invertir desde el inspector. La arista
@@ -24,6 +32,8 @@ el canvas sigue siendo la zona principal.
 - Seleccionar un objeto con descripción muestra su contenido Markdown e imagen URL
   opcional. Seleccionar una sala muestra además sus vecinas y obstáculos en la sala
   y las conexiones salientes.
+- En modo visual, las fichas de sala enlazan fichas independientes de cada objeto.
+  Una conexión con puerta cerrada muestra un candado y enlaza la puerta.
 - Las capas controlan visibilidad y capacidad de selección, no borran ni alteran
   sus entidades.
 - La capa de elementos muestra iconos sobre la sala o conexión que los contiene:

@@ -20,12 +20,13 @@ interface DungeonState {
   reverseConnection: (edgeId: string) => void;
   removeConnection: (edgeId: string) => void;
   addGroup: (name: string) => void;
+  removeGroup: (groupId: string) => void;
   toggleRoomGroup: (roomId: string, groupId: string) => void;
-  addFeature: (kind: FeatureKind, placement: FeaturePlacement) => void;
+  addFeature: (kind: FeatureKind, placement: FeaturePlacement) => DungeonFeature | undefined;
   updateFeature: (feature: DungeonFeature) => void;
   removeFeature: (featureId: string) => void;
   upsertDescription: (target: DescriptionTarget, markdown: string, imageUrl?: string) => void;
-  addPatrol: () => void;
+  addPatrol: () => EnemyPatrol | undefined;
   updatePatrol: (patrol: EnemyPatrol) => void;
   removePatrol: (patrolId: string) => void;
   replaceDungeon: (dungeon: Dungeon) => void;
@@ -203,6 +204,12 @@ export const useDungeonStore = create<DungeonState>((set, get) => ({
     persist(set, next);
   },
 
+  removeGroup: (groupId) => {
+    const dungeon = get().dungeon;
+    if (!dungeon) return;
+    persist(set, withTimestamp({ ...dungeon, layers: { ...dungeon.layers, structure: { ...dungeon.layers.structure, groups: dungeon.layers.structure.groups.filter((group) => group.id !== groupId), nodes: dungeon.layers.structure.nodes.map((node) => ({ ...node, groupIds: node.groupIds.filter((id) => id !== groupId) })) } } }));
+  },
+
   toggleRoomGroup: (roomId, groupId) => {
     const dungeon = get().dungeon;
     if (!dungeon) return;
@@ -227,12 +234,14 @@ export const useDungeonStore = create<DungeonState>((set, get) => ({
 
   addFeature: (kind, placement) => {
     const dungeon = get().dungeon;
-    if (!dungeon) return;
+    if (!dungeon) return undefined;
+    const feature = createFeature(kind, placement);
     const next = withTimestamp({
       ...dungeon,
-      layers: { ...dungeon.layers, features: { items: [...dungeon.layers.features.items, createFeature(kind, placement)] } },
+      layers: { ...dungeon.layers, features: { items: [...dungeon.layers.features.items, feature] } },
     });
     persist(set, next);
+    return feature;
   },
 
   updateFeature: (feature) => {
@@ -267,9 +276,10 @@ export const useDungeonStore = create<DungeonState>((set, get) => ({
 
   addPatrol: () => {
     const dungeon = get().dungeon;
-    if (!dungeon) return;
+    if (!dungeon) return undefined;
     const patrol = createPatrol();
     persist(set, withTimestamp({ ...dungeon, layers: { ...dungeon.layers, enemies: { patrols: [...dungeon.layers.enemies.patrols, patrol] } } }));
+    return patrol;
   },
   updatePatrol: (patrol) => {
     const dungeon = get().dungeon;

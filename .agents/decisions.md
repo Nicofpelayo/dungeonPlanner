@@ -43,6 +43,14 @@ validar rutas de patrulla correctamente.
 del editor. Se permiten conexiones paralelas, por lo que una arista siempre se
 identifica por su propio ID y no solo por sus extremos.
 
+## 2026-08-10 — Optimización de layout temporal
+
+**Decisión:** la optimización automática de posiciones es estado transitorio del
+canvas; no escribe las posiciones de las salas del dungeon.
+
+**Motivo:** permite mejorar la legibilidad como vista de consulta sin alterar el
+trabajo de organización manual ni el JSON exportado.
+
 ## 2026-08-08 — Nodo de sala mínimo y trampa descriptiva
 
 **Decisión:** una sala contiene por ahora solo identificador, nombre, posición y
@@ -160,3 +168,14 @@ entre dos salas.
 **Consecuencia:** esta decisión reemplaza la aceptación previa de conexiones
 paralelas. Al actualizar la dirección, también se actualiza el tipo de acceso de la
 conexión existente.
+
+## 2026-08-10 — Despliegue estático con Vercel
+
+**Decisión:** publicar la SPA desde Vercel, conectado al repositorio GitHub, con
+cabeceras de seguridad declaradas en `vercel.json`.
+
+**Motivo:** mantiene el proyecto sin backend y ofrece HTTPS, despliegues automáticos
+y una política de contenido explícita para los datos locales e importados.
+
+**Consecuencia:** el sitio no sincroniza dungeons entre personas; las imágenes
+externas de descripciones se restringen a orígenes HTTPS por la CSP.
